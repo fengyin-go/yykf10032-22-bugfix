@@ -9,6 +9,8 @@ from app.services.check_result import CheckResultService
 from app.services.fault_report import FaultReportService
 from app.services.repair_order import RepairOrderService
 from app.services.spare_part import SparePartService
+from app.services.spare_requisition import SpareRequisitionService
+from app.services.stock_ledger import StockLedgerService
 from app.services.patrol_route import PatrolRouteService
 from app.services.meter_reading import MeterReadingService
 from app.services.calibration import CalibrationService
@@ -31,6 +33,8 @@ SERVICES: dict[str, BaseModuleService] = {
     "fault_report": FaultReportService(),
     "repair_order": RepairOrderService(),
     "spare_part": SparePartService(),
+    "spare_requisition": SpareRequisitionService(),
+    "stock_ledger": StockLedgerService(),
     "patrol_route": PatrolRouteService(),
     "meter_reading": MeterReadingService(),
     "calibration": CalibrationService(),

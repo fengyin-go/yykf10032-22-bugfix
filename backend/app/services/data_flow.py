@@ -97,35 +97,21 @@ def flow_fault_to_repair_order(fault_entry: dict[str, Any]) -> dict[str, Any] | 
 # =============================================================================
 
 def flow_repair_to_spare_part(repair_entry: dict[str, Any]) -> dict[str, Any] | None:
-    """维修派单完工后，自动扣减关联配件的现有数量。
+    """维修派单完工后，按本次已确认的领料明细整笔过账库存。
 
     前提：repair_order 状态已变为「已完工」
-    产物：spare_part 中第一条正常状态配件的现有数量减 1
+    产物：stock_ledger 中按领料明细逐条生成「维修领用」流水，并回写配件可用余量。
+    幂等：同一维修单重复触发时不会重复扣减，直接查回原流水。
     """
     if repair_entry.get("status") != "已完工":
         return None
 
-    spare_rows = store.rows("spare_part")
-    # 找第一条「正常」状态的配件进行扣减
-    target = None
-    for row in spare_rows:
-        if row.get("status") == "正常":
-            target = row
-            break
+    from app.services.inventory import post_materials, repair_closure
 
-    if target is None:
+    result = post_materials(int(repair_entry.get("id", 0)))
+    if not result.get("ok"):
         return None
-
-    current_qty = int(target.get("现有数量", 0))
-    if current_qty > 0:
-        target["现有数量"] = current_qty - 1
-    else:
-        target["现有数量"] = 0
-
-    target["最近盘点"] = datetime.now().strftime("%Y-%m-%d")
-    target["备注说明"] = f"维修派单 {repair_entry.get('id')} 完工，自动扣减配件数量"
-    target["pending"] = current_qty - 1 <= int(target.get("安全余量", 0))
-    return target
+    return repair_closure(int(repair_entry.get("id", 0)))
 
 
 # =============================================================================
@@ -329,7 +315,7 @@ DATA_FLOWS = {
     },
     "repair_to_spare_part": {
         "name": "维修派单→配件管理",
-        "desc": "维修派单完工时自动扣减配件数量",
+        "desc": "维修派单完工时按已确认的领料明细整笔过账库存并生成流水",
         "source": "repair_order",
         "target": "spare_part",
         "trigger": flow_repair_to_spare_part,

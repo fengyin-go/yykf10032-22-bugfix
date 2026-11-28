@@ -79,3 +79,11 @@ body { margin: 0; background: #f6f8fb; color: #1f2937; }
 .flow-item:last-child { border-bottom: none; }
 .flow-direction { font-weight: 600; min-width: 180px; color: var(--brand); }
 .flow-desc { color: var(--muted); }
+/* 维修用料过账 */
+.panel { margin: 12px 0; padding: 12px 14px; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
+.panel h3 { margin: 0 0 6px; font-size: 15px; }
+.panel-hint { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+.notice { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 6px; padding: 8px 12px; font-size: 13px; }
+.filter-item select { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; min-width: 180px; }
+.filter-item input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.stat-value[data-closed="true"] { color: #15803d; }

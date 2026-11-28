@@ -6,7 +6,16 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
-        <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
+        <button v-if="meta.key === 'repair_order'" class="btn" data-testid="open-ledger" type="button" @click="goLedger">
+          库存流水
+        </button>
+        <button
+          v-if="createFields.length"
+          class="btn primary"
+          data-testid="open-create"
+          type="button"
+          @click="openCreate"
+        >
           登记{{ meta.entity }}
         </button>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
@@ -60,6 +69,23 @@
             >
               {{ action }}
             </button>
+            <RouterLink
+              v-if="meta.key === 'repair_order'"
+              class="link"
+              :to="`/repair_order/${row.id}`"
+              :data-testid="`detail-${row.id}`"
+            >
+              用料详情
+            </RouterLink>
+            <button
+              v-if="meta.key === 'spare_part'"
+              class="link"
+              type="button"
+              :data-testid="`restock-${row.id}`"
+              @click="openRestock(row)"
+            >
+              补充库存
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -73,14 +99,42 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <input
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            :required="requiredFields.includes(field)"
+          />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
           <button class="btn primary" data-testid="submit-create" type="submit" :disabled="creating">
             {{ creating ? '提交中…' : '确认登记' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="showRestock" class="modal-backdrop" data-testid="restock-modal">
+      <form class="modal" @submit.prevent="submitRestock">
+        <h3>补充库存 · {{ restockRow?.配件名称 }}</h3>
+        <p class="page-desc">
+          配件 {{ restockRow?.配件编号 }}（批次 {{ restockRow?.配件批次 }}）当前可用
+          {{ restockRow?.可用数量 ?? restockRow?.现有数量 }}，入库会生成一条采购流水。
+        </p>
+        <label class="create-field">
+          <span>补充数量</span>
+          <input v-model="restockValues.数量" data-testid="restock-quantity" type="number" min="1" required />
+        </label>
+        <label class="create-field">
+          <span>配件批次</span>
+          <input v-model="restockValues.配件批次" data-testid="restock-batch" required />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showRestock = false">取消</button>
+          <button class="btn primary" data-testid="submit-restock" type="submit" :disabled="creating">
+            {{ creating ? '提交中…' : '确认入库' }}
           </button>
         </div>
       </form>
@@ -117,6 +171,7 @@ import {
   downloadEntries,
   listEntries,
   moduleMeta,
+  restockPart,
   runAction as applyAction,
 } from '@/api/backend-service'
 import { MODULES } from '@/data/modules'
@@ -126,7 +181,7 @@ import type { EntryRow } from '@/data/types'
 const DATA_FLOW_DEFS: Record<string, { key: string, name: string, desc: string, source: string, target: string }> = {
   'check_result_to_fault_report': { key: 'check_result_to_fault_report', name: '巡检记录→故障上报', desc: '审核通过且异常时自动创建故障上报草稿', source: 'check_result', target: 'fault_report' },
   'fault_to_repair_order': { key: 'fault_to_repair_order', name: '故障上报→维修派单', desc: '确认故障后自动生成维修派单草稿', source: 'fault_report', target: 'repair_order' },
-  'repair_to_spare_part': { key: 'repair_to_spare_part', name: '维修派单→配件管理', desc: '完工时自动扣减配件数量', source: 'repair_order', target: 'spare_part' },
+  'repair_to_spare_part': { key: 'repair_to_spare_part', name: '维修派单→配件管理', desc: '完工时按已确认领料明细整笔过账并生成库存流水', source: 'repair_order', target: 'spare_part' },
   'meter_to_energy_alarm': { key: 'meter_to_energy_alarm', name: '仪表抄录→能耗分析', desc: '异常标记自动联动能耗分析报警', source: 'meter_reading', target: 'energy_usage' },
   'safety_to_maintain_task': { key: 'safety_to_maintain_task', name: '安全检查→保养记录', desc: '隐患确认后自动创建整修保养任务', source: 'safety_check', target: 'maintain_record' },
   'calibration_to_maintain_status': { key: 'calibration_to_maintain_status', name: '设备校准→保养记录', desc: '校准过期时自动更新保养状态', source: 'calibration', target: 'maintain_record' },
@@ -145,9 +200,14 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+const createFields = meta.createFields ?? meta.fields
+const requiredFields = meta.requiredFields ?? meta.fields
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const showRestock = ref(false)
+const restockRow = ref<EntryRow | null>(null)
+const restockValues = ref<Record<string, string>>({ 数量: '1', 配件批次: '' })
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -187,9 +247,36 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
+}
+
+function goLedger() {
+  void window.open('/stock_ledger', '_self')
+}
+
+function openRestock(row: EntryRow) {
+  restockRow.value = row
+  restockValues.value = { 数量: '1', 配件批次: String(row.配件批次 ?? '') }
+  errorMessage.value = ''
+  showRestock.value = true
+}
+
+async function submitRestock() {
+  if (!restockRow.value) return
+  creating.value = true
+  errorMessage.value = ''
+  try {
+    const result = await restockPart(Number(restockRow.value.id), restockValues.value)
+    if (!result.ok) throw new Error(result.message)
+    showRestock.value = false
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '补充库存失败'
+  } finally {
+    creating.value = false
+  }
 }
 
 async function submitCreate() {

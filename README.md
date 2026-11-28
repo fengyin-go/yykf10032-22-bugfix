@@ -56,7 +56,9 @@ npm run dev
 | 巡检记录 | `check_result` | 巡检记录 | 关联任务、巡检项目、检查结果 |
 | 故障上报 | `fault_report` | 故障单 | 故障设备、故障现象、发现时间 |
 | 维修派单 | `repair_order` | 维修单 | 关联故障、维修班组、维修人员 |
-| 配件管理 | `spare_part` | 配件 | 配件编号、配件名称、适用设备 |
+| 配件管理 | `spare_part` | 配件 | 配件编号、配件名称、配件批次、适用设备、可用数量 |
+| 领料登记 | `spare_requisition` | 领料明细 | 领料单号、维修单、配件编号、配件批次、领用数量 |
+| 库存流水 | `stock_ledger` | 库存流水 | 流水号、配件批次、业务类型、变动数量、结存数量 |
 | 巡检路线 | `patrol_route` | 路线 | 路线名称、覆盖区域、巡检点位 |
 | 仪表抄录 | `meter_reading` | 抄表单 | 仪表编号、安装位置、上次读数 |
 | 设备校准 | `calibration` | 校准单 | 设备编号、校准项目、标准值 |
@@ -77,3 +79,27 @@ npm run dev
 - 每个模块在 `backend/app/services/<模块>.py` 中维护领域逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 维修用料过账
+
+维修完工不再笼统扣「第一条正常配件」，而是按本次**已确认的领料明细**过账：
+
+1. 在维修单详情页（`/repair_order/:id`）登记领料明细：配件编号、配件批次、领用数量逐项分清。
+2. 班组确认领料明细；**未确认的明细，完工汇报会直接拒绝，不会提前扣库存**。
+3. 完工汇报时把所有已确认明细按「配件 + 批次」汇总校验，**任一项不足则整笔不过账**，
+   已够的另一项也不会被单独扣掉；补足库存后可重新汇报。
+4. 校验通过后逐条写 `stock_ledger`「维修领用」流水（变动数量为负），并回写配件可用数量。
+5. 配件可用余量一律由该批次的流水累计得出，其他维修单只能领走实际剩余数量。
+6. 同一维修单重复/并发完工汇报按领料单号幂等：只保留一笔流水，再次汇报查回原流水。
+   即使首份完工回执在途（库存已扣、工单状态未回写），班组仍可通过
+   `GET /api/repair_order/{id}/closure` 确认是否已结单。
+
+相关接口：
+
+- `GET  /api/repair_order/{id}/detail` —— 领料明细、库存流水、结单状态
+- `GET  /api/repair_order/{id}/closure` —— 本次是否结单 + 原库存流水
+- `POST /api/repair_order/{id}/requisitions` —— 登记领料明细
+- `POST /api/repair_order/{id}/requisitions/{rid}/confirm|reject` —— 班组确认/驳回
+- `GET  /api/spare_part/{id}/batches` —— 配件批次与各批次可用量
+- `POST /api/spare_part/{id}/restock` —— 采购补充入库（写正数流水）
+- `GET  /api/stock/availability` —— 按批次汇总的可用余量
